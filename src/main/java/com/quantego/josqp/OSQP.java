@@ -195,6 +195,30 @@ public class OSQP {
 			this.u = u.clone();
 			this.offset = offset;
 		}
+
+		/**
+		 * Construct a Data container for use by the solver.
+		 * @param n Number of variables
+		 * @param m Number of constraints
+		 * @param P Quadratic cost matrix (n x n)
+		 * @param A Linear constraints matrix (m x n)
+		 * @param q Linear part of cost function (n)
+		 * @param l Lower bounds (m)
+		 * @param u Upper bounds (m)
+		 * @param offset object function offset
+		 * @param clone if true then the data is cloned, otherwise the data is referenced
+		 */
+		public Data(int n, int m, CSCMatrix P, CSCMatrix A, double[] q, double[] l, double[] u, double offset, boolean clone) {
+			this.n = n;
+			this.m = m;
+			this.P = clone?CSCMatrix.copy_csc_mat(P):P;
+			this.A = clone?CSCMatrix.copy_csc_mat(A):A;
+			this.q = clone?q.clone():q;
+			this.l = clone?l.clone():l;
+			this.u = clone?u.clone():u;
+			this.offset = offset;
+		}
+
 		public Data(Data src) {
 			n = src.n;
 			m = src.m;
@@ -305,7 +329,7 @@ public class OSQP {
 //	Data data;
 //	Settings settings;
 	Workspace work;
-	
+	private double tme;
 	public OSQP(Data data, Settings settings) {
 		this.work = new Workspace();
 		work.info = new OSQP.Info();
@@ -1435,19 +1459,13 @@ public class OSQP {
 
 		
 		public void update_bounds(double[] l_new, double[] u_new) {
-			int i;
 
-		
-			// Check if lower bound is smaller than upper bound
-			for (i = 0; i < work.data.m; i++) {
-				if (l_new[i] > u_new[i]) {
-					throw new IllegalArgumentException("Lower bound is greater than upper bound in row "+i);
-				}
-			}
-			
 			// Replace l and u by the new vectors
 			LinAlg.prea_vec_copy(l_new, work.data.l, work.data.m);
 			LinAlg.prea_vec_copy(u_new, work.data.u, work.data.m);
+
+			// Validate bounds
+			checkUpperLowerBounds();
 			
 			// Scaling
 			if (work.settings.scaling>0) {
@@ -1458,23 +1476,19 @@ public class OSQP {
 			// Reset solver information
 			reset_info(work.info);
 
+			update_rho_vec(work);
 		}
 
 	public void update_lower_bound(double[] l_new) {
 		// Replace l by the new vector
 		LinAlg.prea_vec_copy(l_new, work.data.l, work.data.m);
 
+		// Check if lower bound is smaller than upper bound
+		checkUpperLowerBounds();
+
 		// Scaling
 		if (work.settings.scaling != 0) {
 			LinAlg.vec_ew_prod(work.scaling.E, work.data.l, work.data.l, work.data.m);
-		}
-
-		// Check if lower bound is smaller than upper bound
-		for (int i = 0; i < work.data.m; i++) {
-			if (work.data.l[i] > work.data.u[i]) {
-				throw new IllegalStateException(
-						"Lower bound is higher than upper bound in the row " + i);
-			}
 		}
 
 		// Reset solver information
@@ -1483,21 +1497,25 @@ public class OSQP {
 		update_rho_vec(work);
 	}
 
-	public void update_upper_bound(double[] u_new) {
-		// Replace u by the new vector
-		LinAlg.prea_vec_copy(u_new, work.data.u, work.data.m);
-
-		// Scaling
-		if (work.settings.scaling != 0) {
-			LinAlg.vec_ew_prod(work.scaling.E, work.data.u, work.data.u, work.data.m);
-		}
-
-		// Check if upper bound is greater than lower bound
+	private void checkUpperLowerBounds() {
 		for (int i = 0; i < work.data.m; i++) {
 			if (work.data.u[i] < work.data.l[i]) {
 				throw new IllegalStateException(
 						"Upper bound is less than lower bound in the row " + i);
 			}
+		}
+	}
+
+	public void update_upper_bound(double[] u_new) {
+		// Replace u by the new vector
+		LinAlg.prea_vec_copy(u_new, work.data.u, work.data.m);
+
+		// Check if upper bound is greater than lower bound
+		checkUpperLowerBounds();
+
+		// Scaling
+		if (work.settings.scaling != 0) {
+			LinAlg.vec_ew_prod(work.scaling.E, work.data.u, work.data.u, work.data.m);
 		}
 
 		// Reset solver information
@@ -1594,6 +1612,92 @@ public class OSQP {
 			work.info.update_time += (System.currentTimeMillis()-tme)/1000. ;
 			// Reset solver information
 			reset_info(work.info);
+			
+		}
+
+		/**
+		 * Must be called before updating data in bulk. Will unscale
+		 * the data if necessary.
+		 * @param updateA true if any of A will be updated
+		 * @param updateP true if any of P will be updated
+		 * @param updateq true if only part of, but not all of q will be updated
+		 * @param updateLowerBound true if only part of, but not all of lower bounds will be updated
+		 * @param updateUpperBound true if only part of, but not all of upper bounds will be updated
+		 */
+		public void prepareForDataUpdate(boolean updateA, boolean updateP, boolean updateq,
+				boolean updateLowerBound, boolean updateUpperBound) {
+			tme = System.currentTimeMillis();
+			if (work.settings.scaling>0) {
+				// Unscale data
+				if(updateA || updateP){
+					// Unscale all of the data in this case
+					Scaling.unscale_data(work);
+				} else {
+					// Unscale data only if parts of the data are to be updated
+					if(updateq) {
+						LinAlg.vec_mult_scalar(work.data.q, work.scaling.cinv, work.data.n);
+						LinAlg.vec_ew_prod(work.scaling.Dinv, work.data.q, work.data.q, work.data.n);
+					}
+					if(updateLowerBound){
+						LinAlg.vec_ew_prod(work.scaling.Einv, work.data.l, work.data.l, work.data.m);
+					}
+					if(updateUpperBound){
+						LinAlg.vec_ew_prod(work.scaling.Einv, work.data.u, work.data.u, work.data.m);
+					}
+				}
+			}
+		}
+
+		/**
+		 * Must be called after updating data in bulk. Will
+		 * rescale the data if necesary.
+		 * @param updatedA true if A was updated
+		 * @param updatedP true if P was updated
+		 * @param updatedq true if q was updated
+		 * @param updatedLowerBound true if lower bounds were updated
+		 * @param updatedUpperBound true if upper bounds were updated
+		 */
+		public void completeDataUpdate(boolean updatedA, boolean updatedP, boolean updatedq,
+				boolean updatedLowerBound, boolean updatedUpperBound) {
+			if (work.settings.scaling>0) {
+				// Scale data
+				if(updatedA || updatedP) {
+					// Simply scale all of the data
+					Scaling.scale_data(work);
+				} else {
+					// Otherwise scale data that was updated
+					if(updatedq) {
+						LinAlg.vec_ew_prod(work.scaling.D, work.data.q, work.data.q, work.data.n);
+			    		LinAlg.vec_mult_scalar(work.data.q, work.scaling.c, work.data.n);
+					}
+					if(updatedLowerBound) {
+						LinAlg.vec_ew_prod(work.scaling.E, work.data.l, work.data.l, work.data.m);
+					}
+					if(updatedUpperBound) {
+						LinAlg.vec_ew_prod(work.scaling.E, work.data.u, work.data.u, work.data.m);
+					}
+				}
+			}
+			if(updatedLowerBound || updatedUpperBound) checkUpperLowerBounds();
+
+			if(updatedLowerBound || updatedUpperBound){
+				set_rho_vec(work);
+			}
+			
+			if(updatedA || updatedP) {
+				work.linsys_solver = new LinSys(
+				work.data.P, work.data.A,
+                work.settings.sigma, work.rho_vec, false
+                );
+				//work.linsys_solver.update_solver_matrices(work.data.P,work.data.A);
+			}
+
+			work.info.update_time += (System.currentTimeMillis()-tme)/1000. ;
+
+			// Reset solver information
+			reset_info(work.info);
+			
+			
 		}
 		
 		public void update_A(double[] Ax_new,

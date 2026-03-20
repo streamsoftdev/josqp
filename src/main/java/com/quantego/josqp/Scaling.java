@@ -156,7 +156,7 @@ class Scaling {
 
 
 	  // Scale problem vectors l, u
-	  LinAlg. vec_ew_prod(work.scaling.E, work.data.l, work.data.l, m);
+	  LinAlg.vec_ew_prod(work.scaling.E, work.data.l, work.data.l, m);
 	  LinAlg.vec_ew_prod(work.scaling.E, work.data.u, work.data.u, m);
 
 	}

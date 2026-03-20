@@ -78,8 +78,8 @@ class LinAlg {
         }
     }
     public static double[] vec_copy(double[] a, int n){
-    double[] b = new double[a.length];
-    for (int i = 0; i<n; i++) b[i] = a[i];
+        double[] b = new double[a.length];
+        for (int i = 0; i<n; i++) b[i] = a[i];
         return b;
     }
 
@@ -107,13 +107,9 @@ class LinAlg {
     }
 
     public static void vec_ew_prod(double[] a , double[] b, double[] c, int n) {
-    	try {
-	        for (int i = 0; i < n; i++) {
-	            c[i] = b[i] * a[i];
-	        }
-    	} catch(Exception e) {
-    		System.out.println();
-    	}
+        for (int i = 0; i < n; i++) {
+            c[i] = b[i] * a[i];
+        }
     }
 
     public static void vec_ew_sqrt(double[] a, int n) {
